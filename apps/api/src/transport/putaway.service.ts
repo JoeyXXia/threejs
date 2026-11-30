@@ -72,7 +72,8 @@ export class PutawayService {
   }
 
   private async audit(tx: Tx, scope: Scope, action: string, correlationId: string, reason: string) {
-    await tx.auditLog.create({ data: { spaceId: scope.spaceId, warehouseId: scope.warehouseId, actorId: scope.actorId, action, correlationId, reason, requestId: randomUUID(), before: {}, after: { taskId: correlationId } } });
-    await appendWarehouseEvent(tx, scope, action, { actorId: scope.actorId, taskId: correlationId });
+    const requestId = randomUUID();
+    await tx.auditLog.create({ data: { spaceId: scope.spaceId, warehouseId: scope.warehouseId, actorId: scope.actorId, action, correlationId, reason, requestId, before: {}, after: { taskId: correlationId } } });
+    await appendWarehouseEvent(tx, scope, action, { actorId: scope.actorId, taskId: correlationId, requestId });
   }
 }

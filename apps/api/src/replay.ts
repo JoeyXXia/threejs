@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException, GoneException } from '@nestjs/common';
 import { replayFrameSchema, type HistoryPage, type ReplayFrame } from '@warehouse-twin/contracts';
 import type { Prisma, WarehouseReplayFrame } from '@warehouse-twin/database';
 import type { WarehouseScope } from './warehouse-state';
@@ -60,6 +60,13 @@ function project(row: WarehouseReplayFrame): ReplayFrame {
 }
 
 export async function readHistory(tx: Prisma.TransactionClient, scope: WarehouseScope, query: ReturnType<typeof replayQuery>): Promise<HistoryPage> {
+  const floor = (await tx.warehouseRuntime.findUnique({ where: { spaceId_warehouseId: scope }, select: { replayFloorSeq: true } }))?.replayFloorSeq;
+  if (floor != null) {
+    const baseline = await tx.warehouseReplayFrame.findFirst({ where: { ...scope, seq: floor, anchor: true } });
+    if (!baseline) throw new ConflictException('历史保留基线缺失');
+    if (query.from < baseline.capturedAt || (query.after !== undefined && query.after < floor))
+      throw new GoneException(`历史超出保留范围；最早可回放时间：${baseline.capturedAt.toISOString()}`);
+  }
   const range = { ...scope, ...(query.through === undefined ? {} : { seq: { lte: query.through } }) };
   const first = await tx.warehouseReplayFrame.findFirst({
     where: { ...range, capturedAt: { lte: query.from } }, orderBy: { seq: 'desc' }, select: { seq: true },

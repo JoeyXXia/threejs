@@ -67,6 +67,7 @@ model WarehouseRuntime {
   tick Int @default(0)
   version Int @default(0)
   seq Int @default(0)
+  replayFloorSeq Int?
   checkpoint Json?
     fleet Json?
     claims FleetClaim[]

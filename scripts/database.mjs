@@ -9,8 +9,9 @@ const commands = {
   migrate: ['node_modules/prisma/build/index.js', 'migrate', 'deploy'],
   seed: ['seed.cjs'],
   reconcile: ['reconcile.cjs'],
+  ops: ['warehouse-ops.cjs', ...process.argv.slice(3)],
 };
 const args = commands[process.argv[2]];
-if (!args) throw new Error('Expected generate, migrate, seed or reconcile');
+if (!args) throw new Error('Expected generate, migrate, seed, reconcile or ops');
 const result = spawnSync(process.execPath, args, { cwd: `${root}/packages/database`, env: process.env, stdio: 'inherit', windowsHide: true });
 process.exitCode = result.status ?? 1;

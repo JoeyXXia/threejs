@@ -17,6 +17,7 @@
     "db:migrate": "node scripts/database.mjs migrate",
     "seed": "node scripts/database.mjs seed",
     "reconcile": "node scripts/database.mjs reconcile",
+    "warehouse:ops": "node scripts/database.mjs ops",
     "db:local": "node scripts/local-postgres.mjs",
     "setup:local": "node scripts/setup-local.mjs",
     "test:integration": "pnpm --filter @warehouse-twin/contracts build && pnpm --filter @warehouse-twin/simulation build && pnpm --filter @warehouse-twin/api build && node scripts/integration.mjs",

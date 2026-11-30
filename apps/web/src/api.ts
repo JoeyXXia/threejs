@@ -17,7 +17,7 @@ export async function api(path: string, method = 'GET', body?: unknown, signal?:
   });
   if (!response.ok) {
     let detail: string | undefined;
-    if ([400, 409].includes(response.status)) {
+    if ([400, 409, 410].includes(response.status)) {
       const error: unknown = await response.json().catch(() => null);
       if (error && typeof error === 'object' && 'message' in error && typeof error.message === 'string' && error.message.length <= 200) detail = error.message;
     }

@@ -181,7 +181,8 @@ export class TransportService {
   private async audit(tx: Tx, { spaceId, warehouseId, actorId }: Scope, action: string, correlationId: string,
     reason: string, before: Prisma.InputJsonObject, after: Prisma.InputJsonObject) {
     const audit = await tx.auditLog.create({ data: { spaceId, warehouseId, actorId, action, correlationId, requestId: randomUUID(), reason, before, after } });
-    await appendWarehouseEvent(tx, { spaceId, warehouseId }, action, { actorId, correlationId });
+    await appendWarehouseEvent(tx, { spaceId, warehouseId }, action, { actorId, correlationId,
+      ...(!action.startsWith('TRANSPORT_') ? {} : { taskId: correlationId, requestId: audit.requestId }) });
     return audit;
   }
 }

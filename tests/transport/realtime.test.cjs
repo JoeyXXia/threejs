@@ -1,6 +1,6 @@
 const { after, before, test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createHash, randomUUID } = require('node:crypto');
+const { createHash, randomBytes, randomUUID } = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { resolve } = require('node:path');
@@ -23,6 +23,7 @@ const scope = { spaceId: ids.spaceA, warehouseId: randomUUID() };
 const endpoint = `/spaces/${scope.spaceId}/warehouses/${scope.warehouseId}`;
 const clients = new Set();
 let child, viewerId;
+const socketDiagnostics = [];
 
 async function until(read, predicate = Boolean) {
   const deadline = Date.now() + 8000;
@@ -35,6 +36,14 @@ async function login(email) {
     body: JSON.stringify({ email, password: process.env.DEMO_PASSWORD }) });
   assert.equal(r.status, 201);
   return r.headers.get('set-cookie').split(';')[0];
+}
+// Day41 exercises authenticated history and delivery, not the already-covered
+// shared login throttle. Give each new test its own short-lived persisted session.
+async function fixtureSession(userId) {
+  const token = randomBytes(32).toString('hex');
+  await db.session.create({ data: { userId, tokenHash: createHash('sha256').update(token).digest('hex'),
+    expiresAt: new Date(Date.now() + 120000) } });
+  return 'wt_session=' + token;
 }
 function request(path, Cookie, body) {
   return fetch(apiUrl + path, { method: body ? 'POST' : 'GET', headers: {
@@ -65,7 +74,13 @@ before(async () => {
     await tx.warehouseAccess.createMany({ data: [{ ...scope, role: 'ADMIN', userId: admin.id }, { ...scope, role: 'VIEWER', userId: viewerId }] });
   });
   child = spawn(process.execPath, ['apps/api/dist/main.js'], { cwd: resolve(__dirname, '../..'), windowsHide: true,
-    env: { ...process.env, DATABASE_URL: url, API_HOST: '127.0.0.1', API_PORT: port, WEB_ORIGINS: origin, NODE_ENV: 'test' }, stdio: 'ignore' });
+    env: { ...process.env, DATABASE_URL: url, API_HOST: '127.0.0.1', API_PORT: port, WEB_ORIGINS: origin, NODE_ENV: 'test', WAREHOUSE_OPS_LOG: '1' },
+    stdio: ['ignore', 'pipe', 'ignore'] });
+  const lines = require('node:readline').createInterface({ input: child.stdout });
+  lines.on('line', (line) => {
+    const match = line.match(/\{"event":"warehouse\.socket"[^}]*\}/);
+    if (match) socketDiagnostics.push(JSON.parse(match[0]));
+  });
   await until(() => fetch(apiUrl + '/health').then((r) => r.ok).catch(() => false));
 });
 after(async () => {
@@ -457,6 +472,102 @@ test('Day32 single-robot history captures post-ledger inventory, cadence anchors
       carrying: { tick: carrying.tick, inventory: carrying.state.inventory }, replacementAnchor: next.tick, afterLastTick: tail.events.at(-1).kind,
     }));
   } finally { await service.onModuleDestroy(); }
+});
+
+test('Day41 traces a fleet task to its committed Socket event and audit request', { timeout: 15000 }, async () => {
+  const { diagnostics } = require('../../packages/database/warehouse-ops.cjs');
+  const claim = await db.fleetClaim.findFirstOrThrow({ where: scope });
+  const report = await db.$transaction((tx) => diagnostics(tx, scope, claim.taskId), { isolationLevel: 'RepeatableRead' });
+  assert.equal(report.trace.claim.robotId, claim.robotId);
+  assert.equal(report.trace.claim.id, claim.id);
+  const created = report.trace.events.find((event) => event.kind === 'TRANSPORT_CREATED');
+  assert.equal(created.requestId, report.trace.audit.find((entry) => entry.action === 'TRANSPORT_CREATED').requestId);
+  assert.ok(report.trace.events.some((e) => e.kind === 'FLEET_ASSIGNED'));
+  assert.ok(report.trace.events.some((e) => e.kind === 'FLEET_TICK'));
+  assert.ok(report.fleetTickSpacingLagMs.samples > 0);
+  const subscriber = peer(await fixtureSession((await db.user.findUniqueOrThrow({ where: { email: 'admin@demo.local' } })).id));
+  try {
+    await subscriber.start();
+    assert.deepEqual(await subscriber.sub({ ...scope, after: created.seq - 1 }), { ok: true, after: created.seq - 1 });
+    const shipped = await until(() => subscriber.events.find((event) => event.seq === created.seq));
+    assert.equal(shipped.payload.requestId, created.requestId);
+    assert.equal(shipped.payload.taskId, claim.taskId);
+    const ack = await until(() => socketDiagnostics.find((entry) => entry.warehouseId === scope.warehouseId
+      && entry.status === 'resume-page-acked' && entry.after === created.seq - 1 && entry.through >= created.seq));
+    assert.ok(Number.isFinite(ack.dbMs));
+    assert.deepEqual(Object.keys(ack).sort(), ['after', 'dbMs', 'event', 'spaceId', 'status', 'through', 'warehouseId']);
+  } finally { subscriber.client.disconnect(); }
+});
+
+test('Day41 demo retention keeps its anchor and events; reports deliberate transit drift', { timeout: 30000 }, async () => {
+  const { diagnostics, retainReplay } = require('../../packages/database/warehouse-ops.cjs');
+  const { SimulationService } = require('../../apps/api/dist/simulation/simulation.service');
+  const { TransportService } = require('../../apps/api/dist/transport/transport.service');
+  const { historyPageSchema } = require('../../packages/contracts');
+  const fixture = { spaceId: ids.spaceB, warehouseId: ids.warehouseB };
+  const actorId = (await db.user.findUniqueOrThrow({ where: { email: 'other@demo.local' } })).id;
+  const cookie = await fixtureSession(actorId);
+  const basePath = `/spaces/${fixture.spaceId}/warehouses/${fixture.warehouseId}`;
+  const read = async (p, value) => {
+    const res = await request(basePath + p, cookie, value);
+    assert.equal(res.status, value ? 201 : 200, p); return res.json();
+  };
+  const choice = (await read('/outbound-orders')).recommendations[0], staging = (await read('/simulation')).staging[0].id;
+  const simulation = new SimulationService(db, new TransportService(db));
+  const command = () => ({ key: randomUUID(), reason: 'Day41 isolated demo fixture' });
+  const order = await read('/outbound-orders', { ...command(), skuId: choice.skuId, batchId: choice.batchId, quantity: 1 });
+  const allocation = (await read('/outbound-orders/' + order.id + '/allocate', command())).allocations[0];
+  try {
+    let state = await simulation.start({ ...fixture, actorId }, { allocationId: allocation.id, stagingLocationId: staging, reason: 'Day41 fixture' });
+    let checkedTransit = false;
+    for (let i = 0; i < 150 && state.phase !== 'COMPLETED'; i++) {
+      state = await simulation.commit(await simulation.prepare(fixture.warehouseId));
+      const task = await db.transportTask.findUniqueOrThrow({ where: { allocationId: allocation.id } });
+      if (!checkedTransit && task.phase === 'IN_TRANSIT') {
+        checkedTransit = true;
+        const rollback = new Error('rollback fixture');
+        await assert.rejects(db.$transaction(async (tx) => {
+          const healthy = await diagnostics(tx, fixture, task.id);
+          assert.equal(healthy.reconciliation.consistent, true);
+          const missing = await tx.inventoryBalance.deleteMany({ where: { ...fixture, locationId: task.transitLocationId } });
+          assert.equal(missing.count, 1);
+          const drift = await diagnostics(tx, fixture, task.id);
+          assert.equal(drift.reconciliation.consistent, false);
+          assert.deepEqual(drift.reconciliation.reservationMismatches.find((item) => item.kind === 'TRANSIT'),
+            { kind: 'TRANSIT', id: task.transitLocationId, actual: '0', expected: '1' });
+          throw rollback;
+        }), (e) => e === rollback);
+      }
+    }
+    assert.ok(checkedTransit); assert.equal(state.phase, 'COMPLETED');
+    const frames = await db.warehouseReplayFrame.findMany({ where: fixture, orderBy: { seq: 'asc' } });
+    const anchor = frames.find((frame) => frame.tick === 20);
+    const originalEvents = await db.warehouseEvent.count({ where: fixture });
+    await assert.rejects(db.$transaction((tx) => retainReplay(tx, scope, anchor.seq, true)), /exact seeded demo/);
+    await assert.rejects(db.$transaction((tx) => retainReplay(tx, fixture, frames.find((f) => !f.anchor).seq, true)), /No usable/);
+    const preview = await db.$transaction((tx) => retainReplay(tx, fixture, anchor.seq, false), { isolationLevel: 'RepeatableRead' });
+    assert.equal(preview.oldFrames, 19);
+    assert.equal(await db.warehouseReplayFrame.count({ where: fixture }), frames.length);
+    await assert.rejects(db.$transaction(async (tx) => {
+      await lockWarehouseState(tx, fixture);
+      await appendWarehouseEvent(tx, fixture, 'SIM_TICK', {});
+      await retainReplay(tx, fixture, anchor.seq, true);
+    }), /Retained segment is incomplete/);
+    assert.equal(await db.warehouseReplayFrame.count({ where: fixture }), frames.length);
+    const applied = await db.$transaction((tx) => retainReplay(tx, fixture, anchor.seq, true));
+    assert.equal(applied.oldFrames, preview.oldFrames);
+    await assert.rejects(db.warehouseReplayFrame.deleteMany({ where: { ...fixture, seq: anchor.seq } }), /immutable within the retained segment/);
+    assert.equal(await db.warehouseEvent.count({ where: fixture }), originalEvents);
+    const params = new URLSearchParams({ from: anchor.capturedAt.toISOString(), to: frames.at(-1).capturedAt.toISOString() });
+    const retained = historyPageSchema.parse(await read('/history?' + params));
+    assert.equal(retained.baseline.seq, anchor.seq);
+    assert.equal(retained.frames.at(-1).seq, frames.at(-1).seq);
+    params.set('from', frames[0].capturedAt.toISOString());
+    const expired = await request(basePath + '/history?' + params, cookie);
+    assert.equal(expired.status, 410);
+    assert.match((await expired.json()).message, /最早可回放时间/);
+    assert.equal((await db.$transaction((tx) => diagnostics(tx, fixture))).reconciliation.consistent, true);
+  } finally { await simulation.onModuleDestroy(); }
 });
 
 test('Day34 slow telemetry peer gets one bounded position slot and is revoked while waiting for ACK', { timeout: 15000 }, async () => {

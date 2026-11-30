@@ -1,4 +1,4 @@
-import { HttpException, Inject, Injectable, NotFoundException, OnModuleDestroy } from '@nestjs/common';
+import { HttpException, Inject, Injectable, Logger, NotFoundException, OnModuleDestroy } from '@nestjs/common';
 import { Server, type Socket } from 'socket.io';
 import type { Server as HttpServer } from 'node:http';
 import { realtimeSubscribeSchema, warehouseSocketPath, type RealtimeAck } from '@warehouse-twin/contracts';
@@ -9,12 +9,17 @@ import type { Prisma } from '@warehouse-twin/database';
 import type { WarehouseScope } from '../warehouse-state';
 import { projectTelemetry } from './telemetry';
 
-type Subscription = { scope: WarehouseScope; after: number; telemetry: boolean };
+type Subscription = { scope: WarehouseScope; after: number; telemetry: boolean; resumed: boolean };
 type Connection = { opened: number; busy: boolean; awaitingAck?: boolean; checking?: boolean; subscription?: Subscription };
 const period = 250;
 
 @Injectable()
 export class WarehouseGateway implements OnModuleDestroy {
+  private readonly logger = new Logger(WarehouseGateway.name);
+  private observe(scope: WarehouseScope, status: string, after: number, dbMs: number, through?: number) {
+    if (process.env.WAREHOUSE_OPS_LOG === '1')
+      this.logger.log(JSON.stringify({ event: 'warehouse.socket', ...scope, status, after, through, dbMs }));
+  }
   private io?: Server;
   private timer?: NodeJS.Timeout;
   private readonly connections = new Map<Socket, Connection>();
@@ -80,6 +85,7 @@ export class WarehouseGateway implements OnModuleDestroy {
     if (state.busy || state.subscription) { reply({ ok: false, code: 'BUSY' }); return; }
     const scope = { spaceId: parsed.data.spaceId.toLowerCase(), warehouseId: parsed.data.warehouseId.toLowerCase() };
     state.busy = true;
+    const started = performance.now();
     try {
       const result = await this.db.$transaction(async (tx) => {
         await this.authorize(tx, socket, scope);
@@ -92,13 +98,15 @@ export class WarehouseGateway implements OnModuleDestroy {
         })) return { ok: false, code: 'CURSOR_EXPIRED' } as const;
         return { ok: true, after } as const;
       }, { isolationLevel: 'RepeatableRead' });
-      if (!result.ok) { reply(result); return; }
+      const dbMs = Math.round(performance.now() - started);
+      if (!result.ok) { this.observe(scope, result.code, parsed.data.after ?? 0, dbMs); reply(result); return; }
       if (!socket.connected) return;
       // The room name never comes from the client. A room is not a permission check.
       await socket.join(`warehouse:${scope.spaceId}:${scope.warehouseId}`);
       if (!socket.connected) return;
       reply(result);
-      state.subscription = { scope, after: result.after, telemetry: parsed.data.telemetry === true };
+      state.subscription = { scope, after: result.after, telemetry: parsed.data.telemetry === true, resumed: parsed.data.after !== undefined };
+      this.observe(scope, state.subscription.resumed ? 'resume' : 'fresh', result.after, dbMs);
     } catch (error) {
       const status = error instanceof HttpException ? error.getStatus() : 500;
       reply({ ok: false, code: status === 401 ? 'UNAUTHORIZED' : status === 404 ? 'NOT_FOUND' : 'UNAVAILABLE' });
@@ -108,6 +116,7 @@ export class WarehouseGateway implements OnModuleDestroy {
   private async relay(socket: Socket, state: Connection, subscription: Subscription) {
     state.busy = true;
     const { scope, after } = subscription;
+    const started = performance.now();
     try {
       const events = await this.db.$transaction(async (tx) => {
         // Check session and grants in the same MVCC snapshot as the event page.
@@ -120,7 +129,8 @@ export class WarehouseGateway implements OnModuleDestroy {
         return after > watermark || (after < watermark && page[0]?.seq !== after + 1) ? null : page;
       }, { isolationLevel: 'RepeatableRead' });
       if (!socket.connected) return;
-      if (!events) { socket.emit('warehouse:reset'); socket.disconnect(true); return; }
+      const dbMs = Math.round(performance.now() - started);
+      if (!events) { this.observe(scope, 'reset', after, dbMs); socket.emit('warehouse:reset'); socket.disconnect(true); return; }
       if (events.length === 0) return;
       // One in-flight page per subscription. A slow peer cannot queue unlimited pages.
       const page = events.map((event) => ({ ...event, createdAt: event.createdAt.toISOString() }));
@@ -128,8 +138,11 @@ export class WarehouseGateway implements OnModuleDestroy {
       const handled = await socket.timeout(4000).emitWithAck('warehouse:events', {
         ...scope, ...(subscription.telemetry ? projectTelemetry(page) : { events: page }),
       }).catch(() => false);
-      if (handled !== true) socket.disconnect(true);
-      else subscription.after = events.at(-1)!.seq;
+      if (handled !== true) { this.observe(scope, 'unacked', after, dbMs, events.at(-1)!.seq); socket.disconnect(true); }
+      else {
+        subscription.after = events.at(-1)!.seq;
+        if (subscription.resumed) { this.observe(scope, 'resume-page-acked', after, dbMs, subscription.after); subscription.resumed = false; }
+      }
     } catch (error) {
       this.revoke(socket, error);
       // A transient read error keeps the cursor; the next sweep tries the same page.

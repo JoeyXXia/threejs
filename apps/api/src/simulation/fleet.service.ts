@@ -177,7 +177,8 @@ export class FleetService implements OnModuleInit, OnModuleDestroy {
       if (state === e.state) return;
       await tx.warehouseRuntime.update({ where: { warehouseId: scope.warehouseId }, data: { fleet: json({ ...e, state }) } });
       await appendWarehouseEvent(tx, scope, 'FLEET_NAVIGATION_CHANGED', { tick: row.tick, actorId: scope.actorId, reason, cells: parsed.data, closed,
-        navigation: navigationOf(state), robots: state.robots.map((r) => ({ id: r.id, issue: r.navigationIssue ?? null })) });
+        navigation: navigationOf(state), replannedRobots: state.robots.filter((r, i) => r !== e.state.robots[i]).length,
+        robots: state.robots.map((r) => ({ id: r.id, issue: r.navigationIssue ?? null })) });
     }, { timeout: 15000 });
     return this.read(scope);
   }
