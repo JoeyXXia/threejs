@@ -2,6 +2,8 @@
 
 WMS 业务驱动的智能仓库数字孪生演示系统。样本为合成数据，库存与流水由 PostgreSQL 持久化，设备为软件模拟。
 
+Day 42 汇总 T01–T15 的正确性证据及限制：见 [v0.6-reliability 阶段说明](docs/releases/v0.6-reliability.md)和[验收报告](reports/day-42-acceptance.md)。阶段标签不代表生产部署、性能承诺或真实设备验证。
+
 Day36 增加可选的 BullMQ 发运日报 worker。已提交发运在同一 PostgreSQL 事务写入待办；Redis 故障只延迟日报，不阻塞核心 WMS 或模拟。见 [Day36 验收](reports/day-36-acceptance.md)。
 
 Day37 为同一发运日报加有限退避重试、数据库失败记录和指定代次重跑。Redis 任务重投不覆盖已完成报告。见 [Day37 验收](reports/day-37-acceptance.md)。
