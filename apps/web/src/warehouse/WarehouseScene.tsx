@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Canvas, useThree } from '@react-three/fiber';
+import { Canvas, useThree, type RootState } from '@react-three/fiber';
 import { Grid } from '@react-three/drei';
 import type { FleetResponse, ReplayFrame, RobotSnapshot, WarehouseSnapshot } from '@warehouse-twin/contracts';
 import { cellCenter, rectangle } from './coordinates';
 import { zoneAppearance } from './zone-palette';
-import { inventoryAppearance } from './inventory-view';
+import { RackInstances, SlotInstances } from './InstanceBoxes';
 import type { LocationView, ZoneFilter } from './inventory-view';
 import type { CameraMode } from './scene-store';
 import { CameraRig } from './CameraRig';
@@ -27,9 +27,11 @@ type Props = { snapshot: Pick<WarehouseSnapshot, 'layout'>; fleet?: FleetRespons
   zoneFilter: ZoneFilter; cameraMode: CameraMode; cameraRequest: { locationId: string | null; sequence: number }; onSelect: (id: string | null) => void;
   heat: { mode: Exclude<HeatMode, 'off'>; cells: HeatCell[] } | null;
   replay?: { robots: ReplayFrame['state']['robots']; closed: { x: number; z: number }[]; task: string };
-  visual?: { poses: PoseBuffer; watermark: number; epoch: number } };
+  visual?: { poses: PoseBuffer; watermark: number; epoch: number };
+  onCreated?: (state: RootState) => void;
+};
 
-export function WarehouseScene({ snapshot, fleet, robot, views, showZones, showServiceCells, selectedLocationId, zoneFilter, cameraMode, cameraRequest, onSelect, heat, replay, visual }: Props) {
+export function WarehouseScene({ snapshot, fleet, robot, views, showZones, showServiceCells, selectedLocationId, zoneFilter, cameraMode, cameraRequest, onSelect, heat, replay, visual, onCreated }: Props) {
   const [lost, setLost] = useState(false);
   const { layout } = snapshot;
   const grid = layout.layoutVersion;
@@ -38,7 +40,7 @@ export function WarehouseScene({ snapshot, fleet, robot, views, showZones, showS
   const size = Math.max(floor.width, floor.depth);
   const services = [...new Map(views.map(({ location }) => [`${location.serviceCell.x},${location.serviceCell.z}`, location.serviceCell])).values()];
   if (lost) return <p role="alert" className="scene-fallback">WebGL 上下文已丢失，请重新载入场景。</p>;
-  return <Canvas key={grid.id} shadows="percentage" dpr={[1, 1.5]} frameloop="demand"
+  return <Canvas key={grid.id} shadows="percentage" dpr={[1, 1.5]} frameloop="demand" {...(onCreated ? { onCreated } : {})}
       onPointerMissed={() => onSelect(null)}
       camera={{ position: [cx + size * .65, size * .8, cz + size * .9], fov: 42, near: .1, far: size * 10 }}
       fallback={<p role="alert">当前设备不支持 WebGL，API 汇总仍可查看。</p>}>
@@ -66,33 +68,8 @@ export function WarehouseScene({ snapshot, fleet, robot, views, showZones, showS
             depthTest={heat.mode === 'wait'} />
         </mesh>;
       })}
-      {layout.racks.map((rack) => {
-        const rect = rectangle(grid, rack.gridX, rack.gridZ, rack.sizeX, rack.sizeZ);
-        const height = rack.levels * rack.levelHeight;
-        return <group key={rack.id} position={rect.position} onClick={(event) => event.stopPropagation()}>
-          {[-1, 1].flatMap((x) => [-1, 1].map((z) => <mesh key={`${x}:${z}`} position={[x * (rect.width / 2 - .05), height / 2, z * (rect.depth / 2 - .05)]} castShadow>
-            <boxGeometry args={[.08, height, .08]} /><meshStandardMaterial color="#465e70" />
-          </mesh>))}
-          {Array.from({ length: rack.levels + 1 }, (_, level) => <mesh key={level} position={[0, level * rack.levelHeight + .09, 0]} castShadow receiveShadow>
-            <boxGeometry args={[rect.width, .12, rect.depth]} /><meshStandardMaterial color="#b3b8b1" />
-          </mesh>)}
-        </group>;
-      })}
-      {views.map(({ location, total, status }) => {
-        const [x, , z] = cellCenter(grid, location.grid.x, location.grid.z);
-        const rack = layout.racks.find((rack) => rack.id === location.rackId);
-        const hasStock = total.onHand > 0;
-        const side = grid.cellSize * .64;
-        const y = location.grid.level * (rack?.levelHeight ?? 0) + .14 + side / 2;
-        return <group key={location.id} position={[x, y, z]} userData={{ locationId: location.id }}
-          onClick={(event) => { event.stopPropagation(); if (event.delta < 4) onSelect(location.id); }}>
-          <mesh castShadow={hasStock}>
-            <boxGeometry args={[side, side, side]} />
-            <meshStandardMaterial color={inventoryAppearance[status].color} wireframe={!hasStock} />
-          </mesh>
-          {selectedLocationId === location.id && <mesh><boxGeometry args={[side + .06, side + .06, side + .06]} /><meshBasicMaterial color="#276b7e" wireframe /></mesh>}
-        </group>;
-      })}
+      <RackInstances layout={layout} />
+      <SlotInstances layout={layout} views={views} selectedLocationId={selectedLocationId} onSelect={onSelect} />
       {showServiceCells && services.map((cell) => {
         const [x, , z] = cellCenter(grid, cell.x, cell.z);
         return <mesh key={`${cell.x},${cell.z}`} position={[x, .05, z]} rotation={[-Math.PI / 2, 0, 0]}>
