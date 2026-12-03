@@ -14,6 +14,7 @@ import { RealtimeStatus } from './RealtimeStatus';
 import { useRealtimeSnapshot } from './useRealtimeSnapshot';
 import { ApiError } from '../api';
 import { OperationsDashboard } from './OperationsDashboard';
+import { sceneQuality, type SceneQuality } from './scene-quality';
 import { inventoryHeat, useOperations, type HeatMode } from './operations';
 
 const WarehouseScene = lazy(() => import('./WarehouseScene').then((module) => ({ default: module.WarehouseScene })));
@@ -41,6 +42,7 @@ export function WarehouseView({ userId, spaceId, warehouseId, name, onUnauthoriz
   const [store] = useState(createSceneStore);
   const ui = useStore(store);
   const [sceneGeneration, setSceneGeneration] = useState(0);
+  const [quality, setQuality] = useState<SceneQuality>('standard');
   const [showNavigation, setShowNavigation] = useState(false);
   const [search, setSearch] = useState('');
   const [searchMessage, setSearchMessage] = useState('');
@@ -101,7 +103,11 @@ export function WarehouseView({ userId, spaceId, warehouseId, name, onUnauthoriz
             ui.focusLocation(id); setSearchMessage(`已定位 ${data.layout.locations.find((entry) => entry.id === id)?.code}`); setSearchIds([]);
           }}>{data.layout.locations.find((entry) => entry.id === id)?.code}</button>)}</div>}
           <div className="scene-toolbar">
-            <label><input type="checkbox" checked={ui.showZones} onChange={ui.toggleZones} />区域图层</label>
+            <label>画质档位<select value={quality} onChange={(event) => setQuality(event.target.value as SceneQuality)}>
+              {Object.entries(sceneQuality).map(([id, preset]) => <option key={id} value={id}>{preset.name}</option>)}
+            </select></label>
+            <label><input type="checkbox" checked={ui.showZones && sceneQuality[quality].zoneFill} disabled={!sceneQuality[quality].zoneFill}
+              onChange={ui.toggleZones} />区域图层{quality === 'low' && '（低配关闭）'}</label>
             <label><input type="checkbox" checked={ui.showServiceCells} onChange={ui.toggleServiceCells} />地面服务点</label>
             <label>参照货位 <select value={selected?.location.id ?? ''} onChange={(event) => ui.selectLocation(event.target.value || null)}>
               <option value="">不选中</option>{views.map(({ location }) => <option key={location.id} value={location.id}>{location.code}</option>)}
@@ -131,7 +137,7 @@ export function WarehouseView({ userId, spaceId, warehouseId, name, onUnauthoriz
           {ui.viewMode === 'scene' ? <div className="scene-canvas" aria-label="三维仓库" data-heat-mode={heatMode} data-heat-cells={heatCells.length}><SceneBoundary key={`${data.layout.layoutVersion.id}:${sceneGeneration}`}>
             <Suspense fallback={<p role="status" className="scene-fallback">正在载入 3D 场景…</p>}><WarehouseScene
               snapshot={data} fleet={data.fleet?.enabled ? data.fleet : null} robot={data.simulation?.runtime ?? null} views={views} showZones={ui.showZones} showServiceCells={ui.showServiceCells} selectedLocationId={selected?.location.id ?? null}
-              zoneFilter={ui.zoneFilter} cameraMode={ui.cameraMode} cameraRequest={cameraRequest} onSelect={ui.selectLocation}
+              zoneFilter={ui.zoneFilter} cameraMode={ui.cameraMode} cameraRequest={cameraRequest} onSelect={ui.selectLocation} quality={quality}
               heat={heatMode === 'off' ? null : { mode: heatMode, cells: heatCells }}
               visual={{ poses: query.poses, watermark: data.watermark, epoch: data.fleet.epoch }} /></Suspense>
           </SceneBoundary></div> : <InventoryTable views={views} selectedId={ui.selectedLocationId} onSelect={ui.selectLocation} onFocus={ui.focusLocation} />}

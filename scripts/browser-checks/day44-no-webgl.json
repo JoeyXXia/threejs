@@ -1,0 +1,6 @@
+{
+  "browser": {
+    "launchOptions": { "headless": true, "args": ["--disable-webgl"] },
+    "contextOptions": { "viewport": { "width": 1280, "height": 900 } }
+  }
+}

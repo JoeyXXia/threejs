@@ -111,3 +111,12 @@ td button, th button { padding: 5px 10px; font-size: 12px; }
 .replay-controls input[type="range"] { width: min(52vw, 24rem); }
 .replay-table td { white-space: normal; overflow-wrap: anywhere; }
 .replay-table tr[data-highlighted="true"] { background: #fce9b4; }
+.scene-slot-label {
+  display: block;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: #203c40;
+  color: white;
+  font: 600 11px/1.2 system-ui, sans-serif;
+  white-space: nowrap;
+}

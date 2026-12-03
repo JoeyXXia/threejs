@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Canvas, useThree, type RootState } from '@react-three/fiber';
-import { Grid } from '@react-three/drei';
+import { Grid, Html } from '@react-three/drei';
 import type { FleetResponse, ReplayFrame, RobotSnapshot, WarehouseSnapshot } from '@warehouse-twin/contracts';
 import { cellCenter, rectangle } from './coordinates';
 import { zoneAppearance } from './zone-palette';
@@ -12,6 +12,7 @@ import { FleetModels } from './FleetModels';
 import { RobotModel } from './RobotModel';
 import type { PoseBuffer } from './pose-buffer';
 import { heatColor, type HeatCell, type HeatMode } from './operations';
+import { labelLocations, sceneQuality, type SceneQuality } from './scene-quality';
 
 function ContextWatch({ onLost }: { onLost: () => void }) {
   const canvas = useThree((state) => state.gl.domElement);
@@ -29,10 +30,13 @@ type Props = { snapshot: Pick<WarehouseSnapshot, 'layout'>; fleet?: FleetRespons
   replay?: { robots: ReplayFrame['state']['robots']; closed: { x: number; z: number }[]; task: string };
   visual?: { poses: PoseBuffer; watermark: number; epoch: number };
   onCreated?: (state: RootState) => void;
+  quality?: SceneQuality;
 };
 
-export function WarehouseScene({ snapshot, fleet, robot, views, showZones, showServiceCells, selectedLocationId, zoneFilter, cameraMode, cameraRequest, onSelect, heat, replay, visual, onCreated }: Props) {
+export function WarehouseScene({ snapshot, fleet, robot, views, showZones, showServiceCells, selectedLocationId, zoneFilter, cameraMode, cameraRequest, onSelect, heat, replay, visual, onCreated, quality = 'standard' }: Props) {
   const [lost, setLost] = useState(false);
+  const onLost = useCallback(() => setLost(true), []);
+  const preset = sceneQuality[quality];
   const { layout } = snapshot;
   const grid = layout.layoutVersion;
   const floor = rectangle(grid, 0, 0, grid.width, grid.depth);
@@ -40,21 +44,21 @@ export function WarehouseScene({ snapshot, fleet, robot, views, showZones, showS
   const size = Math.max(floor.width, floor.depth);
   const services = [...new Map(views.map(({ location }) => [`${location.serviceCell.x},${location.serviceCell.z}`, location.serviceCell])).values()];
   if (lost) return <p role="alert" className="scene-fallback">WebGL 上下文已丢失，请重新载入场景。</p>;
-  return <Canvas key={grid.id} shadows="percentage" dpr={[1, 1.5]} frameloop="demand" {...(onCreated ? { onCreated } : {})}
+  return <Canvas key={grid.id} shadows={preset.shadows ? 'percentage' : false} dpr={preset.dpr} frameloop="demand" {...(onCreated ? { onCreated } : {})}
       onPointerMissed={() => onSelect(null)}
       camera={{ position: [cx + size * .65, size * .8, cz + size * .9], fov: 42, near: .1, far: size * 10 }}
       fallback={<p role="alert">当前设备不支持 WebGL，API 汇总仍可查看。</p>}>
-      <ContextWatch onLost={() => setLost(true)} />
+      <ContextWatch onLost={onLost} />
       <color attach="background" args={['#edf2ef']} />
       <ambientLight intensity={1.1} />
       <hemisphereLight args={['#ffffff', '#a7b5a7', 1.2]} />
-      <directionalLight castShadow position={[cx + 8, size, cz - 6]} intensity={2.2}
+      <directionalLight key={String(preset.shadows)} castShadow={preset.shadows} position={[cx + 8, size, cz - 6]} intensity={2.2}
         shadow-mapSize={[1024, 1024]} shadow-camera-left={-size} shadow-camera-right={size}
         shadow-camera-top={size} shadow-camera-bottom={-size} shadow-camera-far={size * 4} shadow-bias={-.001} />
       <mesh position={[cx, -.09, cz]} receiveShadow onClick={(event) => { event.stopPropagation(); if (event.delta < 4) onSelect(null); }}><boxGeometry args={[floor.width, .16, floor.depth]} /><meshStandardMaterial color="#d7dfd9" /></mesh>
       <Grid position={[cx, .003, cz]} args={[floor.width, floor.depth]} cellSize={grid.cellSize} sectionSize={grid.cellSize * 5}
         cellColor="#b6c3ba" sectionColor="#92a89b" fadeDistance={size * 4} />
-      {showZones && layout.zones.filter((zone) => zoneFilter === 'ALL' || zone.kind === zoneFilter).map((zone) => {
+      {showZones && preset.zoneFill && layout.zones.filter((zone) => zoneFilter === 'ALL' || zone.kind === zoneFilter).map((zone) => {
         const rect = rectangle(grid, zone.gridX, zone.gridZ, zone.sizeX, zone.sizeZ);
         return <mesh key={zone.id} position={[rect.position[0], .018, rect.position[2]]} rotation={[-Math.PI / 2, 0, 0]}>
           <planeGeometry args={[rect.width, rect.depth]} /><meshStandardMaterial color={zoneAppearance[zone.kind].color} transparent opacity={.32} depthWrite={false} />
@@ -70,6 +74,14 @@ export function WarehouseScene({ snapshot, fleet, robot, views, showZones, showS
       })}
       <RackInstances layout={layout} />
       <SlotInstances layout={layout} views={views} selectedLocationId={selectedLocationId} onSelect={onSelect} />
+      {labelLocations(views, selectedLocationId, preset.labels).map(({ location }) => {
+        const [x, , z] = cellCenter(grid, location.grid.x, location.grid.z);
+        const levelHeight = layout.racks.find((rack) => rack.id === location.rackId)?.levelHeight ?? 0;
+        return <Html key={location.id} center position={[x, location.grid.level * levelHeight + .2 + grid.cellSize, z]}
+          zIndexRange={[1, 0]} style={{ pointerEvents: 'none' }}>
+          <span className="scene-slot-label" aria-hidden="true">{location.code}</span>
+        </Html>;
+      })}
       {showServiceCells && services.map((cell) => {
         const [x, , z] = cellCenter(grid, cell.x, cell.z);
         return <mesh key={`${cell.x},${cell.z}`} position={[x, .05, z]} rotation={[-Math.PI / 2, 0, 0]}>

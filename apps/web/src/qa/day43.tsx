@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Vector3 } from 'three';
+import { DirectionalLight, Mesh, Vector3 } from 'three';
 import type { RootState } from '@react-three/fiber';
 import type { LayoutResponse } from '@warehouse-twin/contracts';
 import { cellCenter } from '../warehouse/coordinates';
 import type { LocationView } from '../warehouse/inventory-view';
 import { WarehouseScene } from '../warehouse/WarehouseScene';
+import type { SceneQuality } from '../warehouse/scene-quality';
 
 type Mode = 'all' | 'filtered' | 'reordered' | 'rebuilt' | 'recolored';
 const modes = ['all', 'filtered', 'reordered', 'rebuilt', 'recolored'] as const;
@@ -36,17 +37,23 @@ const capture = (state: RootState) => { getState = state.get; };
 function Fixture() {
   const [mode, setMode] = useState<Mode>('all');
   const [selection, select] = useState<string | null>(null);
+  const [quality, setQuality] = useState<SceneQuality>('standard');
+  const [mounted, mount] = useState(true);
   const filtered = all.filter(({ location }) => location.kind === 'STORAGE');
   const views = mode === 'filtered' ? filtered : mode === 'reordered' ? filtered.reverse() : mode === 'recolored'
     ? all.map((view) => view.location.id === 'slot-21'
       ? { ...view, status: 'RESERVED' as const, total: { ...view.total, onHand: 1, reserved: 1, available: 0 } } : view) : all;
   return <>
     <div>{modes.map((value) => <button key={value} onClick={() => { select(null); setMode(value); }}>{value}</button>)}
-      <output data-testid="picked">{selection ?? 'none'}</output></div>
+      <output data-testid="picked">{selection ?? 'none'}</output>
+      <label>Fixture quality<select value={quality} onChange={(e) => setQuality(e.target.value as SceneQuality)}>
+        <option value="low">Low</option><option value="standard">Standard</option><option value="high">High</option>
+      </select></label>
+      <button onClick={() => { if (mounted) getState = undefined; mount(!mounted); }}>{mounted ? 'Unmount' : 'Mount'}</button></div>
     <div style={{ width: 960, height: 680 }}>
-      <WarehouseScene snapshot={{ layout: mode === 'rebuilt' ? rebuilt : layout }} views={views}
+      {mounted && <WarehouseScene snapshot={{ layout: mode === 'rebuilt' ? rebuilt : layout }} views={views}
         showZones={false} showServiceCells={false} selectedLocationId={selection} zoneFilter="ALL"
-        cameraMode="top" cameraRequest={request} onSelect={select} heat={null} onCreated={capture} />
+        cameraMode="top" cameraRequest={request} onSelect={select} heat={null} onCreated={capture} quality={quality} />}
     </div>
   </>;
 }
@@ -99,5 +106,32 @@ async function measure() {
     calls: counts[0]![0], triangles: counts[0]![1], cpuMs: { p50: quantile(render, .5), p95: quantile(render, .95) },
     frameMs: { p50: quantile(frame, .5), p95: quantile(frame, .95) } };
 }
-Object.assign(window, { day43: { point, measure, inspect } });
+const live = { geometries: 0, shadowTargets: 0, contexts: 0 };
+const observed = new WeakSet<object>();
+function observe() {
+  const { camera, gl, scene } = current();
+  gl.render(scene, camera);
+  const canvas = gl.domElement;
+  if (!observed.has(canvas)) {
+    observed.add(canvas); live.contexts++;
+    canvas.addEventListener('webglcontextlost', () => { live.contexts--; }, { once: true });
+  }
+  scene.traverse((object) => {
+    if (object instanceof Mesh && !observed.has(object.geometry)) {
+      const geometry = object.geometry;
+      observed.add(geometry); live.geometries++;
+      const release = () => { live.geometries--; geometry.removeEventListener('dispose', release); };
+      geometry.addEventListener('dispose', release);
+    }
+    if (object instanceof DirectionalLight && object.shadow.map && !observed.has(object.shadow.map)) {
+      const target = object.shadow.map;
+      observed.add(target); live.shadowTargets++;
+      const release = () => { live.shadowTargets--; target.removeEventListener('dispose', release); };
+      target.addEventListener('dispose', release);
+    }
+  });
+  return { ...gl.info.memory, dpr: gl.getPixelRatio(), shadows: gl.shadowMap.enabled,
+    labels: document.querySelectorAll('.scene-slot-label').length, live: { ...live } };
+}
+Object.assign(window, { day43: { point, measure, inspect, observe, live: () => ({ ...live }) } });
 createRoot(document.getElementById('root')!).render(<Fixture />);

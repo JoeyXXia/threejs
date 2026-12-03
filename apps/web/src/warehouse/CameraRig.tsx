@@ -19,7 +19,10 @@ export function CameraRig({ layout, mode, request }: { layout: LayoutResponse; m
     const far = Math.max(grid.width, grid.depth) * grid.cellSize * 10;
     const result = mode === 'top' ? new OrthographicCamera(-1, 1, 1, -1, .1, far) : new PerspectiveCamera(42, 1, .1, far);
     result.position.set(...overview.position); result.up.set(0, mode === 'top' ? 0 : 1, mode === 'top' ? -1 : 0);
-    result.lookAt(...overview.target); return result;
+    result.lookAt(...overview.target);
+    // The rig owns projection sizing. R3F must not replace the orthographic
+    // world bounds with CSS pixel bounds while reconfiguring DPR or shadows.
+    return Object.assign(result, { manual: true });
   }, [grid, mode, overview]);
   useLayoutEffect(() => {
     const previous = get().camera;
