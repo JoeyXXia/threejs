@@ -1,23 +1,22 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { FleetResponse, SimulationResponse } from '@warehouse-twin/contracts';
 import { api, ApiError } from '../api';
 import { fleetKey, fleetPath } from './fleet-data';
 import { simulationKey } from './robot-data';
+import { useRunnerStale } from './runner-stale';
 
 export function FleetPanel({ data, options, error, paused = false, userId, spaceId, warehouseId, onUnauthorized }: {
   data: FleetResponse | undefined; options: SimulationResponse | undefined; error: Error | null; paused?: boolean;
   userId: string; spaceId: string; warehouseId: string; onUnauthorized: () => void;
 }) {
-  const client = useQueryClient(), [kind, setKind] = useState('OUTBOUND'), [now, setNow] = useState(Date.now);
-  const advanced = useRef(Date.now());
-  useEffect(() => { advanced.current = Date.now(); }, [data?.tick]);
-  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 500); return () => clearInterval(t); }, []);
+  const client = useQueryClient(), [kind, setKind] = useState('OUTBOUND');
   const command = useMutation({ mutationFn: ({ path, body }: { path: string; body: object }) => api(`${fleetPath(spaceId, warehouseId)}/${path}`, 'POST', body),
     onSuccess: () => Promise.all([client.invalidateQueries({ queryKey: fleetKey(userId, spaceId, warehouseId), exact: true }), client.invalidateQueries({ queryKey: simulationKey(userId, spaceId, warehouseId), exact: true })]) });
   useEffect(() => { if (command.error instanceof ApiError && command.error.status === 401) onUnauthorized(); }, [command.error, onUnauthorized]);
   const active = data?.robots.some((r) => r.charge || !['IDLE', 'COMPLETED', 'ERROR'].includes(r.phase));
-  const stale = !!error || (active && now - advanced.current > 1500);
+  const exceeded = useRunnerStale(Boolean(active), `${data?.epoch}:${data?.tick}`);
+  const stale = !!error || exceeded;
   const disabled = paused || !data || data.role === 'VIEWER' || command.isPending;
   const [configurationError, setConfigurationError] = useState<string | null>(null);
   return <section className="robot-panel" aria-label="多车协调">

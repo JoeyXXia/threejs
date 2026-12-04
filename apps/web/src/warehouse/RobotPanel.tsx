@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { SimulationResponse } from '@warehouse-twin/contracts';
 import { api, ApiError } from '../api';
 import { simulationKey, simulationPath } from './robot-data';
+import { useRunnerStale } from './runner-stale';
 
 export function RobotPanel({ data, error, paused = false, updatedAt, userId, spaceId, warehouseId, onUnauthorized }: {
   data: SimulationResponse | undefined; error: Error | null; paused?: boolean; updatedAt: number;
@@ -14,17 +15,14 @@ export function RobotPanel({ data, error, paused = false, updatedAt, userId, spa
   const [targetLocationId, setTarget] = useState('');
   const [allocationId, setAllocation] = useState('');
   const [stagingLocationId, setStaging] = useState('');
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 500); return () => clearInterval(timer); }, []);
   const start = useMutation({ mutationFn: () => api(`${simulationPath(spaceId, warehouseId)}/start`, 'POST', {
     ...(kind === 'PUTAWAY' ? { kind, inboundOrderId, targetLocationId } : { allocationId, stagingLocationId }), reason: '单车软件模拟搬运',
   }), onSuccess: () => client.invalidateQueries({ queryKey: simulationKey(userId, spaceId, warehouseId), exact: true }) });
   useEffect(() => { if (start.error instanceof ApiError && start.error.status === 401) onUnauthorized(); }, [start.error, onUnauthorized]);
   const runtime = data?.runtime;
-  const advancedAt = useRef(Date.now());
-  useEffect(() => { advancedAt.current = Date.now(); }, [runtime?.taskId, runtime?.tick, runtime?.phase]);
   const active = runtime && !['COMPLETED', 'ERROR'].includes(runtime.phase);
-  const stale = Boolean(error || (active && (now - updatedAt > 1500 || now - advancedAt.current > 1500)));
+  const exceeded = useRunnerStale(Boolean(active), `${runtime?.taskId}:${runtime?.tick}:${runtime?.phase}`, updatedAt);
+  const stale = Boolean(error || exceeded);
   const busy = runtime && runtime.phase !== 'COMPLETED';
   return <section aria-label="软件机器人" className="robot-panel">
     <h2>单车软件模拟</h2>

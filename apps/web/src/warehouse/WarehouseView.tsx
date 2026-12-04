@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Profiler, Suspense, useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import { createSceneStore } from './scene-store';
 import { zoneAppearance } from './zone-palette';
@@ -25,6 +25,10 @@ type Props = { userId: string; spaceId: string; warehouseId: string; name: strin
 export function WarehouseView({ userId, spaceId, warehouseId, name, onUnauthorized, initialBatchId = '', warning = null }: Props) {
   const query = useRealtimeSnapshot({ userId, spaceId, warehouseId, onUnauthorized });
   const host = useRef<HTMLElement>(null), commits = useRef(0);
+  const panelCommits = useRef(0);
+  const recordPanelCommit = () => {
+    if (import.meta.env.DEV && host.current) host.current.dataset.panelCommits = String(++panelCommits.current);
+  };
   useEffect(() => {
     if (import.meta.env.DEV && host.current) host.current.dataset.reactCommits = String(++commits.current);
   });
@@ -74,9 +78,11 @@ export function WarehouseView({ userId, spaceId, warehouseId, name, onUnauthoriz
         : <>
           <div className="snapshot-meta"><span>布局 v{data.layout.layoutVersion.version} · {data.layout.locations.length} 个货位</span>
             <span>{query.status !== 'connected' ? '显示最后确认快照' : `数据时间 ${new Date(data.inventory.asOf).toLocaleTimeString()}`}</span></div>
+          <Profiler id="runner-panels" onRender={recordPanelCommit}>
           <FleetPanel data={data.fleet} options={data.simulation} paused={query.status !== 'connected'} error={query.error} userId={userId} spaceId={spaceId} warehouseId={warehouseId} onUnauthorized={onUnauthorized} />
           {!data.fleet?.enabled && <RobotPanel data={data.simulation} paused={query.status !== 'connected'} error={query.error} updatedAt={query.updatedAt}
             userId={userId} spaceId={spaceId} warehouseId={warehouseId} onUnauthorized={onUnauthorized} />}
+          </Profiler>
           <div className="metrics" aria-label="库存汇总">
             {([['全仓现存', data.inventory.summary.onHand], ['可用', data.inventory.summary.available], ['预占', data.inventory.summary.reserved], ['待检', data.inventory.summary.hold]] as const)
               .map(([label, value]) => <div key={label}><span>{label}</span><strong>{value}<small> 件</small></strong></div>)}

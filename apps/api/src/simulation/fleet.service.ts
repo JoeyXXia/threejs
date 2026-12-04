@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Prisma, type WarehouseRuntime } from '@warehouse-twin/database';
 import { fleetEnvelopeSchema, resourceDefinitionSchema, robotCheckpointSchema, type FleetResponse } from '@warehouse-twin/contracts';
@@ -9,6 +9,7 @@ import { PutawayService } from '../transport/putaway.service';
 import { objectInput, textInput, uuidInput } from '../auth/input';
 import { appendWarehouseEvent, databaseNow, lockWarehouseState } from '../warehouse-state';
 import { recordReplayFrame } from '../replay';
+import { runnerPeriodMs, runnerPulse } from './runner-pulse';
 
 type Scope = { spaceId: string; warehouseId: string; actorId: string };
 type Envelope = { format: 1; state: FleetState; from: readonly Cell[] };
@@ -31,7 +32,15 @@ export class FleetService implements OnModuleInit, OnModuleDestroy {
   constructor(@Inject(DatabaseService) private readonly db: DatabaseService,
     @Inject(TransportService) private readonly transport: TransportService = new TransportService(db),
     @Inject(PutawayService) private readonly putaway: PutawayService = new PutawayService()) {}
-  onModuleInit() { this.timer = setInterval(() => { void this.advance().catch(() => {}); }, 250); this.timer.unref(); }
+  onModuleInit() {
+    if (this.timer) return;
+    const logger = new Logger(FleetService.name);
+    const pulse = runnerPulse(() => this.advance(), (sample) => {
+      if (process.env.WAREHOUSE_OPS_LOG === '1') logger.warn(JSON.stringify({ event: 'warehouse.runner.lag', mode: 'fleet', ...sample }));
+    });
+    this.timer = setInterval(pulse, runnerPeriodMs);
+    this.timer.unref();
+  }
   async onModuleDestroy() { this.stopped = true; if (this.timer) clearInterval(this.timer); await this.pending;
     await this.db.$executeRaw`UPDATE "WarehouseRuntime" SET "leaseUntil"=clock_timestamp() WHERE "ownerId"=${this.ownerId}::uuid`; }
   private decode(row: WarehouseRuntime): Envelope | null {

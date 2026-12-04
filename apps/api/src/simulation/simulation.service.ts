@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, GoneException, ForbiddenException, Inject, Injectable, NotFoundException, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { BadRequestException, ConflictException, GoneException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Prisma, type WarehouseRuntime } from '@warehouse-twin/database';
 import { robotCheckpointSchema, type RobotSnapshot, type SimulationResponse } from '@warehouse-twin/contracts';
@@ -9,6 +9,7 @@ import { TransportService } from '../transport/transport.service';
 import { objectInput, textInput, uuidInput } from '../auth/input';
 import { appendWarehouseEvent, databaseNow, lockWarehouseState } from '../warehouse-state';
 import { recordReplayFrame } from '../replay';
+import { runnerPeriodMs, runnerPulse } from './runner-pulse';
 
 type Scope = { actorId: string; spaceId: string; warehouseId: string };
 type Checkpoint = { format: 1; actorId: string; taskId: string; kind: 'OUTBOUND' | 'PUTAWAY'; inboundOrderId: string | null; allocationId: string | null; stagingId: string;
@@ -29,7 +30,12 @@ export class SimulationService implements OnModuleInit, OnModuleDestroy {
     @Inject(TransportService) private readonly transport: TransportService,
     @Inject(PutawayService) private readonly putaway: PutawayService = new PutawayService()) {}
   onModuleInit() {
-    if (!this.timer) this.timer = setInterval(() => { void this.advance().catch(() => { /* DB outage: UI becomes stale; no checkpoint advance. */ }); }, 250);
+    if (this.timer) return;
+    const logger = new Logger(SimulationService.name);
+    const pulse = runnerPulse(() => this.advance(), (sample) => {
+      if (process.env.WAREHOUSE_OPS_LOG === '1') logger.warn(JSON.stringify({ event: 'warehouse.runner.lag', mode: 'single', ...sample }));
+    });
+    this.timer = setInterval(pulse, runnerPeriodMs);
     this.timer.unref();
   }
   async onModuleDestroy() {
