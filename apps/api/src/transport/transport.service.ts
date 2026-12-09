@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { Prisma } from '@warehouse-twin/database';
 import { textInput, uuidInput } from '../auth/input';
 import { DatabaseService } from '../database.service';
+import { enforceDemoTaskLimit } from '../demo-policy';
 import { lockWarehouseState, appendWarehouseEvent, dispatchEventKind } from '../warehouse-state';
 
 type Scope = { spaceId: string; warehouseId: string; actorId: string };
@@ -66,6 +67,7 @@ export class TransportService {
       if (!capacity || capacity.used + BigInt(allocation.quantity) > BigInt(staging.capacity)) {
         throw new ConflictException('暂存位剩余容量不足');
       }
+      await enforceDemoTaskLimit(tx, scope);
       const id = randomUUID();
       const transit = await tx.location.create({ data: { id: randomUUID(), spaceId, warehouseId, kind: 'TRANSIT', code: `TRANSIT-${id}` } });
       const task = await tx.transportTask.create({

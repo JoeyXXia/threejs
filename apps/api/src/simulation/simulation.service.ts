@@ -8,6 +8,7 @@ import { PutawayService } from '../transport/putaway.service';
 import { TransportService } from '../transport/transport.service';
 import { objectInput, textInput, uuidInput } from '../auth/input';
 import { appendWarehouseEvent, databaseNow, lockWarehouseState } from '../warehouse-state';
+import { runnerEnabled } from '../demo-policy';
 import { recordReplayFrame } from '../replay';
 import { runnerPeriodMs, runnerPulse } from './runner-pulse';
 
@@ -30,13 +31,13 @@ export class SimulationService implements OnModuleInit, OnModuleDestroy {
     @Inject(TransportService) private readonly transport: TransportService,
     @Inject(PutawayService) private readonly putaway: PutawayService = new PutawayService()) {}
   onModuleInit() {
-    if (this.timer) return;
+    if (this.timer || !runnerEnabled()) return;
     const logger = new Logger(SimulationService.name);
     const pulse = runnerPulse(() => this.advance(), (sample) => {
       if (process.env.WAREHOUSE_OPS_LOG === '1') logger.warn(JSON.stringify({ event: 'warehouse.runner.lag', mode: 'single', ...sample }));
     });
     this.timer = setInterval(pulse, runnerPeriodMs);
-    this.timer.unref();
+    if (process.env.WAREHOUSE_RUNNER_ENABLED !== 'true') this.timer.unref();
   }
   async onModuleDestroy() {
     this.stopped = true;
@@ -177,15 +178,17 @@ export class SimulationService implements OnModuleInit, OnModuleDestroy {
       const warehouse = await tx.warehouse.findUniqueOrThrow({ where: { id: scope.warehouseId } });
       if (warehouse.activeLayoutId !== layout.id) throw new ConflictException('计算期间布局已变化');
       if (approach.cost! + carrying.cost! >= simulation.robot.battery) throw new ConflictException('电量不足');
-      const owned = await this.lease(tx, row);
-      if (!owned) throw new ConflictException('其他 runner 仍持有租约');
+      // A command-only API writes the checkpoint under the same row lock,
+      // but must not acquire a lease on behalf of the separate simulator.
+      const runHere = runnerEnabled(), owned = runHere ? await this.lease(tx, row) : null;
+      if (runHere && !owned) throw new ConflictException('其他 runner 仍持有租约');
       const ledger = kind === 'PUTAWAY' ? await this.putaway.createInTransaction(tx, scope, inboundOrderId!, stagingId, reason)
         : await this.transport.createInTransaction(tx, scope, allocationId!, stagingId, reason);
       if (ledger.phase !== 'READY') throw new ConflictException('运输阶段已变化');
       const checkpoint: Checkpoint = { format: 1, actorId: scope.actorId, taskId: ledger.id, kind, inboundOrderId, allocationId, stagingId, task, from: position, error: null, loaded: false };
       await tx.warehouseRuntime.update({ where: { warehouseId: scope.warehouseId }, data: { checkpoint: json(checkpoint) } });
       await appendWarehouseEvent(tx, scope, 'SIM_STARTED', json(this.snapshot(checkpoint)));
-      await this.renew(tx, owned);
+      if (owned) await this.renew(tx, owned);
       return this.snapshot(checkpoint);
     }, { timeout: 15000 });
   }

@@ -14,8 +14,9 @@ COPY packages/contracts/tsconfig.json packages/contracts/tsconfig.json
 COPY packages/contracts/src packages/contracts/src
 COPY packages/simulation/tsconfig.json packages/simulation/tsconfig.json
 COPY packages/simulation/src packages/simulation/src
-COPY packages/database/index.cjs packages/database/index.d.ts packages/database/reconcile.cjs packages/database/
-COPY packages/database/prisma/schema.prisma packages/database/prisma/schema.prisma
+COPY packages/database/*.cjs packages/database/index.d.ts packages/database/
+COPY packages/database/prisma packages/database/prisma
+COPY data/layouts/demo-v1.json data/layouts/demo-v1.json
 RUN pnpm --filter @warehouse-twin/database generate \
     && pnpm --filter @warehouse-twin/contracts --filter @warehouse-twin/simulation build \
     && pnpm --filter @warehouse-twin/api build

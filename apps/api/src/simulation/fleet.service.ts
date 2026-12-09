@@ -8,6 +8,7 @@ import { TransportService } from '../transport/transport.service';
 import { PutawayService } from '../transport/putaway.service';
 import { objectInput, textInput, uuidInput } from '../auth/input';
 import { appendWarehouseEvent, databaseNow, lockWarehouseState } from '../warehouse-state';
+import { demoTaskLimit, runnerEnabled } from '../demo-policy';
 import { recordReplayFrame } from '../replay';
 import { runnerPeriodMs, runnerPulse } from './runner-pulse';
 
@@ -33,13 +34,13 @@ export class FleetService implements OnModuleInit, OnModuleDestroy {
     @Inject(TransportService) private readonly transport: TransportService = new TransportService(db),
     @Inject(PutawayService) private readonly putaway: PutawayService = new PutawayService()) {}
   onModuleInit() {
-    if (this.timer) return;
+    if (this.timer || !runnerEnabled()) return;
     const logger = new Logger(FleetService.name);
     const pulse = runnerPulse(() => this.advance(), (sample) => {
       if (process.env.WAREHOUSE_OPS_LOG === '1') logger.warn(JSON.stringify({ event: 'warehouse.runner.lag', mode: 'fleet', ...sample }));
     });
     this.timer = setInterval(pulse, runnerPeriodMs);
-    this.timer.unref();
+    if (process.env.WAREHOUSE_RUNNER_ENABLED !== 'true') this.timer.unref();
   }
   async onModuleDestroy() { this.stopped = true; if (this.timer) clearInterval(this.timer); await this.pending;
     await this.db.$executeRaw`UPDATE "WarehouseRuntime" SET "leaseUntil"=clock_timestamp() WHERE "ownerId"=${this.ownerId}::uuid`; }
@@ -130,6 +131,7 @@ export class FleetService implements OnModuleInit, OnModuleDestroy {
     return this.read(scope);
   }
   async control(scope: Scope, value: unknown) {
+    if (demoTaskLimit() !== undefined) throw new ForbiddenException('候选演示环境未开放故障控制');
     const body = objectInput(value, ['robotId', 'action', 'expectedTaskId', 'reason']);
     const robotId = textInput(body.robotId, 1, 64), reason = textInput(body.reason, 1, 200);
     const taskId = body.expectedTaskId === null ? null : uuidInput(body.expectedTaskId), action = body.action;
@@ -168,6 +170,7 @@ export class FleetService implements OnModuleInit, OnModuleDestroy {
     return this.read(scope);
   }
   async changeMap(scope: Scope, value: unknown) {
+    if (demoTaskLimit() !== undefined) throw new ForbiddenException('候选演示环境未开放地图编辑');
     const body = objectInput(value, ['cells', 'closed', 'expectedRevision', 'reason']), reason = textInput(body.reason, 1, 200);
     const parsed = resourceDefinitionSchema.shape.cells.max(128).safeParse(body.cells);
     if (!parsed.success || typeof body.closed !== 'boolean' || !Number.isSafeInteger(body.expectedRevision) || Number(body.expectedRevision) < 0) throw new BadRequestException('封锁命令格式无效');
@@ -192,6 +195,7 @@ export class FleetService implements OnModuleInit, OnModuleDestroy {
     return this.read(scope);
   }
   async configure(scope: Scope, value: unknown) {
+    if (demoTaskLimit() !== undefined) throw new ForbiddenException('候选演示环境未开放资源编辑');
     const body = objectInput(value, ['resources', 'reason']), reason = textInput(body.reason, 1, 200);
     const definitions = resourceDefinitionSchema.array().min(1).max(32).safeParse(body.resources);
     if (!definitions.success) throw new BadRequestException('资源配置格式无效');
@@ -211,6 +215,7 @@ export class FleetService implements OnModuleInit, OnModuleDestroy {
   async initialize(scope: Scope, value: unknown) {
     const body = objectInput(value, ['count', 'reason']), count = body.count;
     if (typeof count !== 'number' || !Number.isInteger(count) || count < 3 || count > 5) throw new BadRequestException('车数须为 3–5');
+    if (demoTaskLimit() !== undefined && count !== 3) throw new BadRequestException('演示仓仅支持 3 台车');
     const reason = textInput(body.reason, 1, 200);
     await this.db.$transaction(async (tx) => {
       const a = await this.auth(tx, scope, true), row = await lockWarehouseState(tx, scope), old = this.decode(row);

@@ -21,8 +21,16 @@
 !packages/database/index.d.ts
 !packages/database/prisma/
 !packages/database/prisma/schema.prisma
+!packages/database/prisma/migrations/
+!packages/database/prisma/migrations/**
 !packages/simulation/
 !packages/simulation/package.json
 !packages/simulation/tsconfig.json
 !packages/simulation/src/
 !packages/simulation/src/**
+!data/
+!data/layouts/
+!data/layouts/demo-v1.json
+**/node_modules
+**/dist
+**/.env*

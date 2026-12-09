@@ -2,6 +2,7 @@ import { ConflictException, Injectable, NotFoundException } from '@nestjs/common
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '@warehouse-twin/database';
 import { appendWarehouseEvent } from '../warehouse-state';
+import { enforceDemoTaskLimit } from '../demo-policy';
 
 type Scope = { spaceId: string; warehouseId: string; actorId: string };
 type Tx = Prisma.TransactionClient;
@@ -31,6 +32,7 @@ export class PutawayService {
     if (!state || state.frozen || state.mixed || state.used + BigInt(receipt.quantity) > BigInt(target.capacity)) throw new ConflictException('目标冻结、批次不兼容或容量不足');
     const source = await tx.inventoryBalance.findFirst({ where: { spaceId, warehouseId, locationId: receipt.qcLocationId, skuId: receipt.skuId, batchId: receipt.batchId, quality: 'RELEASED' } });
     if (!source || source.onHand - source.reserved < receipt.quantity) throw new ConflictException('QC 可用余额不足');
+    await enforceDemoTaskLimit(tx, scope);
     await tx.inventoryBalance.update({ where: { id: source.id }, data: { reserved: { increment: receipt.quantity }, version: { increment: 1 } } });
     const id = randomUUID();
     const transit = await tx.location.create({ data: { id: randomUUID(), spaceId, warehouseId, kind: 'TRANSIT', code: `PUTAWAY-${id}` } });

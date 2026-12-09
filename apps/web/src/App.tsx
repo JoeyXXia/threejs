@@ -25,6 +25,7 @@ function parseSession(value: unknown): Session {
 }
 
 const warehousePath = (warehouse: Warehouse) => `/warehouses/${warehouse.spaceId}/${warehouse.id}`;
+const candidateDemo = import.meta.env.VITE_WAREHOUSE_DEMO === '1';
 
 function WarehouseRoute({ session, onUnauthorized, page = 'scene' }: {
   session: Session; onUnauthorized: () => void; page?: 'scene' | 'inbound' | 'outbound' | 'count' | 'wms' | 'replay';
@@ -51,7 +52,7 @@ function WarehouseRoute({ session, onUnauthorized, page = 'scene' }: {
 export function App() {
   const queryClient = useQueryClient();
   const [session, setSession] = useState<Session | null>(null);
-  const [email, setEmail] = useState('admin@demo.local');
+  const [email, setEmail] = useState(candidateDemo ? '' : 'admin@demo.local');
   const [password, setPassword] = useState('');
   const [message, setMessage] = useState('正在检查会话…');
   const [busy, setBusy] = useState(false);
@@ -128,7 +129,8 @@ export function App() {
       <label>邮箱<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required maxLength={254} /></label>
       <label>密码<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required maxLength={256} /></label>
       <button disabled={busy}>登录</button>
-      <small>本地账户：admin / operator / viewer @demo.local；密码见本地 .env 的 DEMO_PASSWORD。</small>
+      <small>{candidateDemo ? '请使用单独分配的访客账户。不同访客不共享仓库或任务额度。'
+        : '本地账户：admin / operator / viewer @demo.local；密码见本地 .env 的 DEMO_PASSWORD。'}</small>
     </form> : <>
       <section className="connection" aria-label="当前身份">
         <span>{session.user.email} · 到期时间 {new Date(session.expiresAt).toLocaleTimeString()}</span>

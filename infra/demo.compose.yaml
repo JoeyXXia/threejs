@@ -1,0 +1,115 @@
+name: warehouse-demo
+
+x-node: &node
+  image: warehouse-demo-node:local
+  networks: [data]
+  environment: &database
+    DATABASE_URL: postgresql://warehouse:${DEMO_DB_PASSWORD:?Set a hex DEMO_DB_PASSWORD}@postgres:5432/warehouse_demo
+
+x-db-probe: &db-probe
+  test: ["CMD", "node", "-e", "const {PrismaClient}=require('./packages/database');const db=new PrismaClient();db.$$queryRawUnsafe('SELECT 1').then(()=>db.$$disconnect()).catch(()=>process.exit(1))"]
+  interval: 10s
+  timeout: 5s
+  retries: 6
+
+services:
+  postgres:
+    image: postgres:18.6
+    networks: [data]
+    environment:
+      POSTGRES_USER: warehouse
+      POSTGRES_PASSWORD: ${DEMO_DB_PASSWORD:?Set a hex DEMO_DB_PASSWORD}
+      POSTGRES_DB: warehouse_demo
+    volumes: [demo_pg:/var/lib/postgresql]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U warehouse -d warehouse_demo"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:7.4-alpine
+    networks: [data]
+    command: ["redis-server", "--maxmemory-policy", "noeviction", "--appendonly", "yes"]
+    volumes: [demo_redis:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  init:
+    <<: *node
+    build:
+      context: ..
+      dockerfile: infra/report-worker.Dockerfile
+    environment:
+      <<: *database
+      DEMO_GUEST_A_PASSWORD: ${DEMO_GUEST_A_PASSWORD:?Set an individual guest A password}
+      DEMO_GUEST_B_PASSWORD: ${DEMO_GUEST_B_PASSWORD:?Set an individual guest B password}
+    command: ["sh", "-ec", "node packages/database/node_modules/prisma/build/index.js migrate deploy --schema=packages/database/prisma/schema.prisma && node packages/database/seed-guests.cjs"]
+    depends_on:
+      postgres: {condition: service_healthy}
+  api:
+    <<: *node
+    networks: [edge, data]
+    environment:
+      <<: *database
+      NODE_ENV: production
+      API_HOST: 0.0.0.0
+      WAREHOUSE_RUNNER_ENABLED: "false"
+      WAREHOUSE_PROXY_HOP: "1"
+      WAREHOUSE_DEMO_TASK_LIMIT: "3"
+      SESSION_TTL_SECONDS: "1800"
+      WEB_ORIGINS: ${DEMO_ORIGIN:?Set the exact HTTPS origin}
+    command: ["node", "apps/api/dist/main.js"]
+    depends_on:
+      init: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  simulator:
+    <<: *node
+    environment:
+      <<: *database
+      WAREHOUSE_RUNNER_ENABLED: "true"
+    command: ["node", "apps/api/dist/simulation/main.js"]
+    depends_on:
+      init: {condition: service_completed_successfully}
+    healthcheck: *db-probe
+  worker:
+    <<: *node
+    environment:
+      <<: *database
+      REPORT_REDIS_HOST: redis
+    depends_on:
+      init: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    healthcheck: *db-probe
+  web:
+    build:
+      context: ..
+      dockerfile: infra/web.Dockerfile
+    networks: [edge]
+    depends_on:
+      api: {condition: service_healthy}
+    ports:
+      - "127.0.0.1:${DEMO_HTTPS_PORT:-18447}:443"
+    secrets: [demo_cert, demo_key]
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "--no-check-certificate", "https://127.0.0.1/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+networks:
+  edge: {}
+  data: {internal: true}
+volumes:
+  demo_pg: {}
+  demo_redis: {}
+secrets:
+  demo_cert:
+    file: ${DEMO_TLS_CERT:?Choose a TLS certificate file}
+  demo_key:
+    file: ${DEMO_TLS_KEY:?Choose a TLS private key file}
