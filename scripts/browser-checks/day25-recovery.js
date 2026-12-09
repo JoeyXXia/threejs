@@ -1,10 +1,13 @@
 async (page) => {
+  const origin = new URL(page.url()).origin;
+  const delayedSnapshot = origin === 'http://127.0.0.1:18449';
+  if (!delayedSnapshot && origin !== 'http://127.0.0.1:15174') throw new Error('Isolated recovery QA only');
   await page.setViewportSize({ width: 1440, height: 1100 });
   await page.getByRole('textbox', { name: '密码', exact: true }).fill('browser-fixture-only-2026');
   await page.getByRole('button', { name: '登录', exact: true }).click();
   await page.getByRole('link', { name: '演示仓库 A ADMIN', exact: true }).click();
   const [, spaceId, warehouseId] = new URL(page.url()).pathname.split('/').filter(Boolean);
-  const base = `http://127.0.0.1:15174/api/spaces/${spaceId}/warehouses/${warehouseId}`, headers = { 'X-Requested-With': 'WarehouseTwin' };
+  const base = `${origin}/api/spaces/${spaceId}/warehouses/${warehouseId}`, headers = { 'X-Requested-With': 'WarehouseTwin' };
   const read = async (p) => { const r = await page.request.get(`${base}/${p}`); if (!r.ok()) throw new Error(`${p}: ${r.status()}`); return r.json(); };
   const post = async (p, data) => { const r = await page.request.post(`${base}/${p}`, { headers, data }); if (!r.ok()) throw new Error(`${p}: ${r.status()} ${await r.text()}`); return r.json(); };
   const command = () => ({ key: `day25-${Date.now()}-${Math.random()}`, reason: 'Day25 real browser fixture' });
@@ -45,7 +48,28 @@ async (page) => {
   };
   await assign(first); const firstFault = await ui('注入故障');
   if (!['APPROACH', 'LOADING'].includes(firstFault.robots[1].phase)) throw new Error('Missed before-pickup fixture');
-  const cancelled = await ui('取消未取货运输');
+  const hold = Promise.withResolvers();
+  const delay = async (route) => {
+    await hold.promise;
+    await route.continue();
+  };
+  let cancelled;
+  if (delayedSnapshot) {
+    // First let the earlier FAULT snapshot settle, then hold only the CANCEL follow-up.
+    await page.getByRole('form', { name: 'robot-2 故障恢复', exact: true })
+      .getByRole('button', { name: '取消未取货运输', exact: true }).click({ trial: true });
+    await page.route(base + '/snapshot', delay, { times: 1 });
+  }
+  try {
+    cancelled = await ui('取消未取货运输');
+    if (delayedSnapshot) {
+      await page.getByTestId('fleet-control-sync').waitFor();
+      const repair = page.getByRole('form', { name: 'robot-2 故障恢复', exact: true }).getByRole('button', { name: '维修继续', exact: true });
+      if (!await repair.isDisabled()) throw new Error('Old task ID can still be submitted before the confirmed snapshot');
+    }
+  } finally {
+    hold.resolve();
+  }
   if (cancelled.robots[1].taskId || !cancelled.robots[1].deviceFault || (await read('inventory')).summary.reserved !== 0) throw new Error('Cancellation did not release reservation or lost fault');
   const cancelledTaskId = firstFault.robots[1].taskId;
   await ui('维修继续');
@@ -88,5 +112,5 @@ async (page) => {
   return { passed: true, capturedAt: new Date().toISOString(), robots: 3, cancelledTaskId, resumedClaim: robot.taskId, loadedFaultTick: loaded.tick,
     loadedFaultPhase: robot.phase, loadedPose: robot.to, completedTick: final.tick, watermark: final.watermark, checkedEvents: events.length,
     checkedTickBatches: events.filter((e) => e.kind === 'FLEET_TICK').length, controls: controls.map((e) => e.kind), cargoPreserved: true, reloadPreserved: true,
-    permitPreserved: true, final: inventory.summary, reconciled: true, loadedCancelStatus: rejected.status(), viewerStatus: denied.status() };
+    permitPreserved: true, final: inventory.summary, reconciled: true, loadedCancelStatus: rejected.status(), viewerStatus: denied.status(), delayedSnapshotGate: delayedSnapshot };
 }

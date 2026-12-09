@@ -1,34 +1,56 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { FleetResponse, SimulationResponse } from '@warehouse-twin/contracts';
+import { fleetResponseSchema, type FleetResponse, type SimulationResponse } from '@warehouse-twin/contracts';
 import { api, ApiError } from '../api';
 import { fleetKey, fleetPath } from './fleet-data';
 import { simulationKey } from './robot-data';
 import { useRunnerStale } from './runner-stale';
+import { candidateDemo } from '../demo-mode';
 
 export function FleetPanel({ data, options, error, paused = false, userId, spaceId, warehouseId, onUnauthorized }: {
   data: FleetResponse | undefined; options: SimulationResponse | undefined; error: Error | null; paused?: boolean;
   userId: string; spaceId: string; warehouseId: string; onUnauthorized: () => void;
 }) {
   const client = useQueryClient(), [kind, setKind] = useState('OUTBOUND');
-  const command = useMutation({ mutationFn: ({ path, body }: { path: string; body: object }) => api(`${fleetPath(spaceId, warehouseId)}/${path}`, 'POST', body),
-    onSuccess: () => Promise.all([client.invalidateQueries({ queryKey: fleetKey(userId, spaceId, warehouseId), exact: true }), client.invalidateQueries({ queryKey: simulationKey(userId, spaceId, warehouseId), exact: true })]) });
+  const [controlWatermark, setControlWatermark] = useState<number | null>(null);
+  const command = useMutation({
+    mutationFn: async ({ path, body }: { path: string; body: object }) => {
+      const result = await api(`${fleetPath(spaceId, warehouseId)}/${path}`, 'POST', body);
+      if (path !== 'control') return null;
+      const parsed = fleetResponseSchema.safeParse(result);
+      if (!parsed.success || parsed.data.spaceId !== spaceId || parsed.data.warehouseId !== warehouseId) {
+        throw new Error('控制结果暂不可确认，请刷新数据。');
+      }
+      return parsed.data.watermark;
+    },
+    onSuccess: (watermark) => {
+      if (watermark !== null) setControlWatermark(watermark);
+      return Promise.all([client.invalidateQueries({ queryKey: fleetKey(userId, spaceId, warehouseId), exact: true }),
+        client.invalidateQueries({ queryKey: simulationKey(userId, spaceId, warehouseId), exact: true })]);
+    },
+  });
   useEffect(() => { if (command.error instanceof ApiError && command.error.status === 401) onUnauthorized(); }, [command.error, onUnauthorized]);
   const active = data?.robots.some((r) => r.charge || !['IDLE', 'COMPLETED', 'ERROR'].includes(r.phase));
   const exceeded = useRunnerStale(Boolean(active), `${data?.epoch}:${data?.tick}`);
   const stale = !!error || exceeded;
   const disabled = paused || !data || data.role === 'VIEWER' || command.isPending;
+  // The POST watermark is only a fence. Render and send the next task ID
+  // from the confirmed warehouse snapshot, never from the mutation response.
+  const awaitingControl = controlWatermark !== null && (data?.watermark ?? -1) < controlWatermark;
   const [configurationError, setConfigurationError] = useState<string | null>(null);
   return <section className="robot-panel" aria-label="多车协调">
     <h2>多车分配与集中下一步协调</h2>
-    <p>3–5 台软件车；保守禁止进入其他车本 tick 起始占格。可能真实等待或死锁，不宣称无死锁或工业避碰。</p>
+    <p>{candidateDemo ? '候选演示仅开放 3 台软件车。故障操作、地图和资源编辑仅在本地 QA 模式提供。' : '3–5 台软件车。'}
+      保守禁止进入其他车本 tick 起始占格。可能真实等待或死锁，不宣称无死锁或工业避碰。</p>
     {error && <p role="alert">{error.message}</p>}{command.error && <p role="alert">{command.error.message}。状态变化时刷新后重试，不会绕过任务归属。</p>}
     {stale && <p role="alert">等待 runner 新提交，保留最后确认位置，不外推。</p>}
     {!data?.enabled ? <form aria-label="初始化多车" onSubmit={(event) => {
       event.preventDefault(); const form = new FormData(event.currentTarget);
       command.mutate({ path: 'initialize', body: { count: Number(form.get('count')), reason: form.get('reason') } });
     }}><fieldset disabled={disabled}>
-      <label>车队规模<select name="count" defaultValue="3"><option value="3">3 台</option><option value="4">4 台</option><option value="5">5 台</option></select></label>
+      <label>车队规模<select name="count" defaultValue="3"><option value="3">3 台</option>
+        {!candidateDemo && <><option value="4">4 台</option><option value="5">5 台</option></>}
+      </select></label>
       <label>初始化原因<input name="reason" required maxLength={200} /></label><button>初始化多车模式</button>
       <p>仅无活动/异常单车任务时允许切换，保留旧车位置/电量与统一 tick；初始化后不能重置车队。</p>
     </fieldset></form> : <>
@@ -46,13 +68,14 @@ export function FleetPanel({ data, options, error, paused = false, userId, space
           <button disabled={!r.charge && (!!r.deviceFault || r.battery >= 10000 || !['IDLE', 'COMPLETED'].includes(r.phase))}>{r.charge ? '停止充电计划' : '申请充电'}</button>
         </fieldset></form>)}
       </section>
-      <section aria-label="设备故障与恢复">
+      {!candidateDemo && <section aria-label="设备故障与恢复">
         <h3>步边界故障 / 原任务恢复</h3>
         <p>仅软件故障演示。故障保留位置、货物、目标容量和通道许可；载货后禁止取消。取消的是未取货运输，不撤销历史出库分配单，已取消来源不能重新领取。</p>
+        {awaitingControl && <p role="status" data-testid="fleet-control-sync">操作已提交，等待仓库快照确认。若同步未恢复，请刷新数据。</p>}
         {data.robots.map((r) => <form className="robot-control" key={r.id} aria-label={`${r.id} 故障恢复`} onSubmit={(event) => {
           event.preventDefault(); const form = new FormData(event.currentTarget), action = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value');
           if (action) command.mutate({ path: 'control', body: { robotId: r.id, expectedTaskId: r.taskId, action, reason: form.get('reason') } });
-        }}><fieldset disabled={disabled || !!error}>
+        }}><fieldset disabled={disabled || !!error || awaitingControl}>
           <legend>{r.id} · {r.recoveryStatus ?? '无设备故障'}</legend>
           {r.deviceFault && <p role="alert">{r.recoveryStatus} · {r.deviceFault.reason} · tick {r.deviceFault.sinceTick} 起暂停；货物和物理占格未释放。</p>}
           <label>{r.id} 操作原因<input name="reason" required maxLength={200} /></label>
@@ -60,11 +83,11 @@ export function FleetPanel({ data, options, error, paused = false, userId, space
           <button value="REPAIR" disabled={!r.deviceFault || r.phase === 'ERROR'}>维修继续</button>
           <button value="CANCEL" disabled={r.carrying || !['APPROACH', 'LOADING'].includes(r.phase)}>取消未取货运输</button>
         </fieldset></form>)}
-      </section>
+      </section>}
       <section aria-label="通道封锁与重规划">
         <h3>封锁 / 解封空闲地面格</h3>
         <p data-testid="navigation-status">地图 revision {data.navigation.revision} · 封锁 {data.navigation.closed.map((p) => `(${p.x},${p.z})`).join(' ') || '无'}</p>
-        <p>拒绝当前占格及已确认运动段。有界重规划失败则原地暂停，保留任务、货物、资源；修改地图后才重试，不保证无死锁。</p>
+        {!candidateDemo && <><p>拒绝当前占格及已确认运动段。有界重规划失败则原地暂停，保留任务、货物、资源；修改地图后才重试，不保证无死锁。</p>
         <form aria-label="修改通道封锁" onSubmit={(event) => {
           event.preventDefault(); const form = new FormData(event.currentTarget);
           command.mutate({ path: 'navigation', body: { cells: [{ x: Number(form.get('x')), z: Number(form.get('z')) }], closed: form.get('action') === 'CLOSE', expectedRevision: data.navigation.revision, reason: form.get('reason') } });
@@ -73,7 +96,7 @@ export function FleetPanel({ data, options, error, paused = false, userId, space
           <label>封锁格 Z<input name="z" type="number" min="0" max="511" step="1" required /></label>
           <label>封锁操作<select name="action"><option value="CLOSE">封锁</option><option value="OPEN">解封</option></select></label>
           <label>封锁操作原因<input name="reason" required maxLength={200} /></label><button>提交地图变更</button>
-        </fieldset></form>
+        </fieldset></form></>}
         {data.robots.filter((r) => r.navigationIssue).map((r) => <p role="alert" key={r.id}>{r.id} 路径暂停：{r.navigationIssue!.reason} · revision {r.navigationIssue!.revision}。货物与占格保留，禁止沿旧路径继续。</p>)}
       </section>
       <section aria-label="单容量资源">
@@ -81,7 +104,7 @@ export function FleetPanel({ data, options, error, paused = false, userId, space
         <p>进入前申请，出清后释放；空闲、完成、故障车持续占用。许可不随 runner 租约超时释放，不提供自动充电或无死锁保证。</p>
         {data.resources.length ? <table aria-label="资源许可"><thead><tr><th>资源</th><th>类型 / 容量</th><th>占用车</th><th>格集合</th></tr></thead><tbody>
           {data.resources.map((r) => <tr key={r.id}><td>{r.id}</td><td>{r.kind} / 1</td><td>{r.ownerId ?? '空闲'}</td><td>{r.cells.map((p) => `(${p.x},${p.z})`).join(' ')}</td></tr>)}
-        </tbody></table> : <form aria-label="配置单容量资源" onSubmit={(event) => {
+        </tbody></table> : candidateDemo ? <p>当前无已配置资源；候选演示不提供编辑。</p> : <form aria-label="配置单容量资源" onSubmit={(event) => {
           event.preventDefault(); const form = new FormData(event.currentTarget);
           try { const resources: unknown = JSON.parse(String(form.get('resources'))); setConfigurationError(null); command.mutate({ path: 'resources', body: { resources, reason: form.get('reason') } }); }
           catch { setConfigurationError('请填写合法 JSON 资源数组'); }

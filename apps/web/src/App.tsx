@@ -9,6 +9,7 @@ import { InboundView } from './inbound/InboundView';
 import { OutboundView } from './outbound/OutboundView';
 import { CountView } from './count/CountView';
 import { WmsView } from './wms/WmsView';
+import { candidateDemo } from './demo-mode';
 
 type Warehouse = { id: string; spaceId: string; name: string; version: number; role: 'ADMIN' | 'OPERATOR' | 'VIEWER' };
 type Session = { user: { id: string; email: string }; expiresAt: string; warehouses: Warehouse[] };
@@ -25,7 +26,6 @@ function parseSession(value: unknown): Session {
 }
 
 const warehousePath = (warehouse: Warehouse) => `/warehouses/${warehouse.spaceId}/${warehouse.id}`;
-const candidateDemo = import.meta.env.VITE_WAREHOUSE_DEMO === '1';
 
 function WarehouseRoute({ session, onUnauthorized, page = 'scene' }: {
   session: Session; onUnauthorized: () => void; page?: 'scene' | 'inbound' | 'outbound' | 'count' | 'wms' | 'replay';
