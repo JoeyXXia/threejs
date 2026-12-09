@@ -1,0 +1,2 @@
+# Unified diff context lines in pnpm's generated patch files include a leading space.
+patches/*.patch text eol=lf -whitespace

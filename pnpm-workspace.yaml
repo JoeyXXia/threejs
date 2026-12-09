@@ -17,3 +17,5 @@ allowBuilds:
   '@parcel/watcher': false
   unrs-resolver: false
   msgpackr-extract: false # BullMQ can use the JavaScript implementation; do not run the optional native installer.
+patchedDependencies:
+  three@0.186.1: patches/three@0.186.1.patch

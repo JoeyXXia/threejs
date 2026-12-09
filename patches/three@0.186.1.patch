@@ -1,0 +1,100 @@
+diff --git a/build/three.module.js b/build/three.module.js
+index c52087acfabae80efabb8cc05e3a1d96e35a1426..9533a148ba1a0616d45c7e8462833c6acc045feb 100644
+--- a/build/three.module.js
++++ b/build/three.module.js
+@@ -16338,6 +16338,8 @@ class WebGLRenderer {
+ 		const _this = this;
+ 
+ 		let _isContextLost = false;
++		// Share the LUT data, not the texture disposal listeners.
++		let rendererDFGLUT = null;
+ 		let _nodesHandler = null;
+ 
+ 		let _scratchFramebuffer = null;
+@@ -17122,6 +17124,13 @@ class WebGLRenderer {
+ 		 */
+ 		this.dispose = function () {
+ 
++			if ( rendererDFGLUT !== null ) {
++
++				rendererDFGLUT.dispose();
++				rendererDFGLUT = null;
++
++			}
++
+ 			canvas.removeEventListener( 'webglcontextlost', onContextLost, false );
+ 			canvas.removeEventListener( 'webglcontextrestored', onContextRestore, false );
+ 			canvas.removeEventListener( 'webglcontextcreationerror', onContextCreationError, false );
+@@ -17169,6 +17178,13 @@ class WebGLRenderer {
+ 			const shadowMapNeedsUpdate = shadowMap.needsUpdate;
+ 			const shadowMapType = shadowMap.type;
+ 
++			if ( rendererDFGLUT !== null ) {
++
++				rendererDFGLUT.dispose();
++				rendererDFGLUT = null;
++
++			}
++
+ 			initGLContext();
+ 
+ 			info.autoReset = infoAutoReset;
+@@ -18779,7 +18795,7 @@ class WebGLRenderer {
+ 			// Set DFG LUT for physically-based materials
+ 			if ( m_uniforms.dfgLUT !== undefined ) {
+ 
+-				m_uniforms.dfgLUT.value = getDFGLUT();
++				m_uniforms.dfgLUT.value = ( rendererDFGLUT ??= getDFGLUT().clone() );
+ 
+ 			}
+ 
+diff --git a/src/renderers/WebGLRenderer.js b/src/renderers/WebGLRenderer.js
+index bb101cfc282f2f874f0766243129911c95af8c2a..5f6db55d23a95aa40836c79f518eb70b7d2e2fc3 100644
+--- a/src/renderers/WebGLRenderer.js
++++ b/src/renderers/WebGLRenderer.js
+@@ -301,6 +301,8 @@ class WebGLRenderer {
+ 		const _this = this;
+ 
+ 		let _isContextLost = false;
++		// Share the LUT data, not the texture disposal listeners.
++		let rendererDFGLUT = null;
+ 		let _nodesHandler = null;
+ 
+ 		let _scratchFramebuffer = null;
+@@ -1085,6 +1087,13 @@ class WebGLRenderer {
+ 		 */
+ 		this.dispose = function () {
+ 
++			if ( rendererDFGLUT !== null ) {
++
++				rendererDFGLUT.dispose();
++				rendererDFGLUT = null;
++
++			}
++
+ 			canvas.removeEventListener( 'webglcontextlost', onContextLost, false );
+ 			canvas.removeEventListener( 'webglcontextrestored', onContextRestore, false );
+ 			canvas.removeEventListener( 'webglcontextcreationerror', onContextCreationError, false );
+@@ -1132,6 +1141,13 @@ class WebGLRenderer {
+ 			const shadowMapNeedsUpdate = shadowMap.needsUpdate;
+ 			const shadowMapType = shadowMap.type;
+ 
++			if ( rendererDFGLUT !== null ) {
++
++				rendererDFGLUT.dispose();
++				rendererDFGLUT = null;
++
++			}
++
+ 			initGLContext();
+ 
+ 			info.autoReset = infoAutoReset;
+@@ -2742,7 +2758,7 @@ class WebGLRenderer {
+ 			// Set DFG LUT for physically-based materials
+ 			if ( m_uniforms.dfgLUT !== undefined ) {
+ 
+-				m_uniforms.dfgLUT.value = getDFGLUT();
++				m_uniforms.dfgLUT.value = ( rendererDFGLUT ??= getDFGLUT().clone() );
+ 
+ 			}
+ 

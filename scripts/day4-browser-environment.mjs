@@ -22,6 +22,8 @@ function qaPort(name, fallback) {
 const apiPort = qaPort('QA_API_PORT', '13004');
 const webPort = qaPort('QA_WEB_PORT', '15174');
 const pgPort = qaPort('QA_PG_PORT', '15434');
+const webMode = process.env.QA_WEB_MODE ?? 'dev';
+if (!['dev', 'preview'].includes(webMode)) throw new Error('QA_WEB_MODE must be dev or preview');
 if (new Set([apiPort, webPort, pgPort]).size !== 3) throw new Error('QA ports must be distinct');
 const apiOrigin = `http://127.0.0.1:${apiPort}`;
 const webOrigin = `http://127.0.0.1:${webPort}`;
@@ -89,7 +91,8 @@ try {
     await tx.warehouseAccess.create({ data: { userId: admin.id, spaceId: seeds.ids.spaceA, warehouseId: emptyId, role: 'VIEWER' } });
   }, { timeout: 15000 });
   child(['apps/api/dist/main.js']);
-  child(['apps/web/node_modules/vite/bin/vite.js', 'apps/web', '--host', '127.0.0.1', '--port', webPort, '--strictPort']);
+  child(['apps/web/node_modules/vite/bin/vite.js', ...(webMode === 'preview' ? ['preview'] : []),
+    'apps/web', '--host', '127.0.0.1', '--port', webPort, '--strictPort']);
   await ready(`${apiOrigin}/health`); await ready(webOrigin);
   console.log(`QA READY ${webOrigin} — test account admin@demo.local. Commands: layout-v2, reserve, expire, stop`);
   const input = createInterface({ input: process.stdin });
