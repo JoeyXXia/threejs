@@ -47,6 +47,8 @@ pnpm db:local
 
 `setup:local` 创建含随机密码的根 `.env`，已有该文件时拒绝覆盖。`db:local` 启动 npm 包提供的真实 PostgreSQL，保持该终端运行；Windows 二进制缓存及数据位于系统 TEMP 下的 `warehouse-twin-pg-18.6.0-beta.19` / `warehouse-twin-dev-day02`，不会安装系统服务。TEMP 数据可能被系统清理，仅用于本地演示。其他平台使用 `.local/postgres-dev`，本次未验证。
 
+**新副本或并行验收**：在运行 `db:local` 的终端先设 `$env:WAREHOUSE_LOCAL_PG_PROFILE='fresh-qa'`（可换为其他小写标识）。这样当前源码路径和标识共同选择独立数据目录，不会拿新生成的密码连接旧副本的 PostgreSQL 角色。已有开发库不必设置。若 5432 已用，在新副本自己的 `.env` 中只将 `DATABASE_URL` 改到空闲的本机端口；迁移、seed 和 API 使用同一个地址。此配置只适用于便携 PostgreSQL，不改 Docker 卷名。
+
 另开终端：
 
 ```powershell
