@@ -2,11 +2,12 @@
 
 面向仓库运营流程的数字孪生演示：从收货、质检、上架，到预占、搬运、暂存与人工确认发运，在同一套台账和 3D / 2D 界面中追踪一批货的去向。**地图、SKU 和演示账户均为合成样本；库存真实写入 PostgreSQL，车辆完全由软件模拟**，不接入真实仓库或机器人。
 
-**看演示**：[业务录像](reports/day-21-demo.webm) · [实时同步与回放录像](reports/day-35-demo.webm) · [本机 HTTPS 候选启动](infra/demo.md) · [合成数据来源](data/layouts/README.md)。录像是早期阶段实录，当前候选未提供已验证的公网入口。
+**看演示**：[业务：收货到发运](reports/day-52-business.webm) · [技术：故障、断线与回放](reports/day-52-technical.webm) · [讲解与复录步骤](scripts/browser-checks/day52-demo.md) · [本机 HTTPS 候选启动](infra/demo.md) · [合成数据来源](data/layouts/README.md)。两段为标准模式的本机合成 QA 实录，未提供已验证的公网入口。
 
-![历史演示节选：场景、在途台账和发运后对账](docs/media/warehouse-demo-v03.gif)
+![合成仓演示节选：带货故障与独立只读回放](docs/media/warehouse-day52.gif)
 
-*上图是 Day 21 单车阶段截图轮播，并非实时画面或当前版本车队录像。见 [原始验收与截图](reports/day-21-acceptance.md)。*
+*上图摘自 Day 52 技术演示。更早的素材另见 [Day 21 单车截图](docs/media/warehouse-demo-v03.gif)、[Day 21 业务录像](reports/day-21-demo.webm)和 [Day 35 运营录像](reports/day-35-demo.webm)。*
+
 
 | 三个亮点 | 从哪里验证 |
 | --- | --- |
@@ -61,6 +62,6 @@ WarehouseTwin is a warehouse operations and digital-twin demo. Follow a syntheti
 ## 数据、资产与许可
 
 - [合成布局与期初库存](data/layouts/README.md) 来自仓库编写的布局文件与 seed，例：空库初始化时每仓 17 个货位、62 件库存。运行中的数字以 PostgreSQL 查询与对账为准。
-- 场景中展示的地面、货架与车辆用 [源码内几何](apps/web/src/warehouse/WarehouseScene.tsx) 构造；首屏 GIF 来自本仓库 Day 21 合成数据截图。第三方依赖各自沿用上游许可；不把素材来源说明当作项目授权。
+- 场景中展示的地面、货架与车辆用 [源码内几何](apps/web/src/warehouse/WarehouseScene.tsx) 构造；首屏 GIF 来自 Day 52 合成 QA 技术演示。第三方依赖各自沿用上游许可；不把素材来源说明当作项目授权。
 - 当前源码基线未发现项目级 LICENSE，本页不授予开源许可，也不替仓库所有者选择许可证。
 - [每日计划](doc/planning/WarehouseTwin-56天每日计划.md) · [阶段说明](docs/releases/) · [开发日志](docs/devlog/) · [验收报告](reports/)
