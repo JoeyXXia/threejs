@@ -15,7 +15,7 @@
 | **调度可恢复**：A* 规划网格路径，车队按 tick 协调下一步；载货故障保留库存与资源，恢复继续原任务。不保证自动解死锁。 | [调度设计与源码](docs/architecture.md#调度与恢复) · [故障演练](reports/day-49-acceptance.md) |
 | **实时与历史分开**：HTTP 快照与确认序号用于恢复；位姿只用于显示；历史按归档帧和当时布局读取。 | [同步设计与源码](docs/architecture.md#同步与回放) · [断网及持续回归](reports/day-50-acceptance.md) |
 
-[架构、坐标、权限与 ADR](docs/architecture.md) · [本机性能测量](reports/day-46-acceptance.md)（注明硬件、样本和测量边界，不代表生产容量） · [候选版验收](reports/day-49-acceptance.md) · [干净检出复验](reports/day-50-acceptance.md)
+[架构、坐标、权限与 ADR](docs/architecture.md) · [简历与三个技术故事](docs/interview-stories.md) · [本机性能测量](reports/day-46-acceptance.md)（注明硬件、样本和测量边界，不代表生产容量） · [候选版验收](reports/day-49-acceptance.md) · [干净检出复验](reports/day-50-acceptance.md)
 
 ## 本地运行
 
